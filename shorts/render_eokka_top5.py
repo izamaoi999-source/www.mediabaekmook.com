@@ -34,6 +34,17 @@ ITEMS = [
 INTRO, SLIDE = 4.0, 6.4
 OUTRO0 = INTRO + SLIDE * len(ITEMS)  # 36.0
 
+# ---------- 나레이션 (artlist.io 생성, 한국어) ----------
+# vo.mp3 안의 구간(초): (시작, 끝, 결과문장 시작)  — 무음 검출로 분할
+VO_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "vo.mp3")
+VO_SEGS = [(0.0, 3.30, None), (4.02, 9.86, 6.49), (10.88, 17.18, 13.63), (18.22, 25.37, 21.14),
+           (26.33, 33.15, 29.50), (34.47, 40.97, 37.84), (42.37, 45.48, None)]
+VO_LEAD, VO_FIT = 0.15, 6.0
+def vo_tempo(i):
+    a, b, _ = VO_SEGS[i]; return max(1.0, (b - a) / VO_FIT) if 0 < i < 6 else 1.0
+VO_START = [0.35] + [INTRO + k * SLIDE + VO_LEAD for k in range(5)] + [OUTRO0 + 0.2]
+REVEAL = [VO_LEAD + (VO_SEGS[k + 1][2] - VO_SEGS[k + 1][0]) / vo_tempo(k + 1) - 0.1 for k in range(5)]
+
 def ease(x): x = min(max(x, 0), 1); return 1 - (1 - x) ** 3
 def ease_back(x):
     x = min(max(x, 0), 1); c = 1.7
@@ -166,14 +177,14 @@ def render(fi):
             put(fr, s["cl_tag"], 240, 950, pa, dx=-120 * (1 - pa))
             put(fr, s["claim"], W / 2, 1095, pa, dx=-120 * (1 - pa))
         # 결과 박스 (반전)
-        pr = (lt - 2.9) / 0.4
+        RV = REVEAL[idx]; pr = (lt - RV) / 0.4
         if pr > 0:
             e = ease(pr); ac = s["ac"]
             put(fr, box(920, 280, (ac[0] // 6, ac[1] // 6, ac[2] // 6, 225), ac + (255,), wd=6), W / 2, 1420, e, scale=0.9 + 0.1 * ease_back(pr))
             put(fr, box(130, 64, ac + (255,), r=14), 240, 1280, e)
             put(fr, s["rs_tag"], 240, 1280, e)
             put(fr, s["result"], W / 2, 1435, e, scale=0.9 + 0.1 * ease_back(pr))
-            ps = (lt - 3.4) / 0.25
+            ps = (lt - RV - 0.5) / 0.25
             if ps > 0:
                 st = box(330, 110, (0, 0, 0, 0), ac + (255,), r=16, wd=8)
                 st.alpha_composite(s["stamp"], ((330 - s["stamp"].width) // 2, (110 - s["stamp"].height) // 2))
@@ -240,11 +251,25 @@ def make_audio(path):
     hit(0.95 + 0.1, 1.1)
     for i in range(len(ITEMS)):
         s0 = INTRO + i * SLIDE
-        whoosh(s0); hit(s0 + 0.05); hit(s0 + 2.95, 0.7); ding(s0 + 3.4)
+        whoosh(s0); hit(s0 + 0.05); hit(s0 + REVEAL[i] + 0.05, 0.6); ding(s0 + REVEAL[i] + 0.5)
     whoosh(OUTRO0); hit(OUTRO0 + 0.1)
     fade = np.ones(n); fl = int(1.2 * SR); fade[-fl:] = np.linspace(1, 0, fl); fade[:int(0.3 * SR)] = np.linspace(0, 1, int(0.3 * SR))
     out = np.tanh(out * fade * 1.2) * 0.8
-    st = np.stack([out, np.roll(out, 300)], 1)
+    # 나레이션 합성 + 덕킹
+    vo = np.zeros(n, np.float32)
+    if os.path.exists(VO_SRC):
+        for i, (a, b, _) in enumerate(VO_SEGS):
+            raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", str(a), "-to", str(b), "-i", VO_SRC,
+                                  "-af", f"atempo={vo_tempo(i):.4f},afade=t=in:d=0.03,afade=t=out:st={max(0,(b-a)/vo_tempo(i)-0.08):.3f}:d=0.08",
+                                  "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True).stdout
+            seg = np.frombuffer(raw, np.float32); i0 = int(VO_START[i] * SR)
+            seg = seg[:n - i0]; vo[i0:i0 + len(seg)] += seg
+        vo = vo / (np.abs(vo).max() + 1e-6) * 0.92
+        env = np.convolve(np.abs(vo), np.ones(4410) / 4410, "same")
+        duck = 1 - 0.6 * np.clip(env / 0.05, 0, 1)
+        out = out * duck * 0.7 + vo
+        out = out / max(1.0, np.abs(out).max() / 0.97)
+    st = np.stack([out, out], 1)
     with wave.open(path, "wb") as wf:
         wf.setnchannels(2); wf.setsampwidth(2); wf.setframerate(SR)
         wf.writeframes((st * 32767).astype(np.int16).tobytes())
