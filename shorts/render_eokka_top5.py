@@ -37,8 +37,10 @@ OUTRO0 = INTRO + SLIDE * len(ITEMS)  # 36.0
 # ---------- 나레이션 (artlist.io 생성, 한국어) ----------
 # vo.mp3 안의 구간(초): (시작, 끝, 결과문장 시작)  — 무음 검출로 분할
 VO_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "vo.mp3")
-VO_SEGS = [(0.0, 3.30, None), (4.02, 9.86, 6.49), (10.88, 17.18, 13.63), (18.22, 25.37, 21.14),
+VO_SEGS = [(0.0, 3.30, None), (0.0, 5.49, 2.16), (10.88, 17.18, 13.63), (18.22, 25.37, 21.14),
            (26.33, 33.15, 29.50), (34.47, 40.97, 37.84), (42.37, 45.48, None)]
+# 5위 구간은 "오위" 발음 교정을 위해 별도 재생성본 사용
+VO_ALT = {1: os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "vo_rank5.mp3")}
 VO_LEAD, VO_FIT = 0.15, 6.0
 def vo_tempo(i):
     a, b, _ = VO_SEGS[i]; return max(1.0, (b - a) / VO_FIT) if 0 < i < 6 else 1.0
@@ -259,7 +261,7 @@ def make_audio(path):
     vo = np.zeros(n, np.float32)
     if os.path.exists(VO_SRC):
         for i, (a, b, _) in enumerate(VO_SEGS):
-            raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", str(a), "-to", str(b), "-i", VO_SRC,
+            raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-ss", str(a), "-to", str(b), "-i", VO_ALT.get(i, VO_SRC),
                                   "-af", f"atempo={vo_tempo(i):.4f},afade=t=in:d=0.03,afade=t=out:st={max(0,(b-a)/vo_tempo(i)-0.08):.3f}:d=0.08",
                                   "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True).stdout
             seg = np.frombuffer(raw, np.float32); i0 = int(VO_START[i] * SR)
